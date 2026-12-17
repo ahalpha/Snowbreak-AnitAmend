@@ -1,0 +1,2 @@
+cryptography>=42
+repak==0.2.3.post1
