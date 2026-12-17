@@ -156,6 +156,11 @@ end
 ---修正图片id
 function ResourceAmend.AmendImageId(nId)
     if not nId then return end
+    ResourceAmend.InjectExtraResource()
+    ResourceAmend.EnsureRikiFixed()
+    if ResourceAmend.UnbanResourceId(nId) then
+        return nId
+    end
     if not ResourceAmend.IsFix() then return nId end
     local tbCfg = ResourceAmend.tbAmend2D[nId]
     if tbCfg and ResourceAmend.CheckTime(tbCfg.tbGDPL) then
@@ -335,12 +340,277 @@ function ResourceAmend.LoadAmendAudio()
     print('Load ../resource/resource_amend/amend_Audio.txt')
 end
 
+-- ========================================================
+-- Runtime compatibility helpers for game 3.6.0.227 (2026-12-16)
+-- The official resource/amend tables now reference "Iterative/" and
+-- "*_a" variants, and amend_CGSpine.txt keys changed.  These helpers
+-- remap only the affected entries at runtime, so the full resource
+-- and Riki tables no longer need to be shipped in a mod pak.
+-- Data-driven rules; no network access.
+-- ========================================================
+
+ResourceAmend.tbExtraResource = {
+    [1803173] = "Picture/DLC36/pic_activity90_01.pic_activity90_01",
+    [1803174] = "Picture/DLC36/pic_activity93_01.pic_activity93_01",
+    [1803175] = "Picture/DLC36/pic_activity91_01.pic_activity91_01",
+    [1803176] = "Picture/DLC36/pic_activity92_01.pic_activity92_01",
+    [1803177] = "Picture/DLC36/pic_activity88_01.pic_activity88_01",
+    [2601430] = "Icon/PlayerHead/130/Frames/icon_playerhead_128_130_png.icon_playerhead_128_130_png",
+    [2601431] = "Icon/PlayerHead/200/icon_playerhead_128_200.icon_playerhead_128_200",
+    [2601440] = "Icon/PlayerHead/130/Frames/icon_playerhead_094_130_png.icon_playerhead_094_130_png",
+    [2601441] = "Icon/PlayerHead/200/icon_playerhead_094_200.icon_playerhead_094_200",
+    [2900560] = "Icon/FriendBg/130/Frames/icon_friendbg015_130_png.icon_friendbg015_130_png",
+    [2900561] = "Icon/FriendBg/200/icon_friendbg015_200.icon_friendbg015_200",
+    [2900562] = "Picture/FriendBg/pic_friendbg015.pic_friendbg015",
+    [3100120] = "Icon/Talkbubble/130/Frames/icon_talkbubble010_130_png.icon_talkbubble010_130_png",
+    [3100121] = "Icon/Talkbubble/180/icon_talkbubble010_180.icon_talkbubble010_180",
+    [3100122] = "Icon/Talkbubble/200/icon_talkbubble010_200.icon_talkbubble010_200",
+    [3201250] = "Icon/TalkEmoji/130/Frames/icon_talkemoji187_130_png.icon_talkemoji187_130_png",
+    [3201251] = "Icon/TalkEmoji/200/icon_talkemoji187_200.icon_talkemoji187_200",
+}
+
+-- Per-ID overrides for Riki CG rows whose paths cannot be derived
+-- from the updated amend_CGSpine.txt alone.
+ResourceAmend.tbRikiExcept = {
+    [10084] = { nExt2 = 3501098 },
+    [10087] = { nExt2 = 3501089 },
+    [10095] = { sExt3 = "/Game/Plot/CgPlot/Chapter13_Plots/PoltAsset/Scene/PlotCG_069_02.PlotCG_069_02" },
+    [10204] = { sExt3 = "/Game/Plot/CgPlot/Dlc36_Plots/PoltAsset/scene/PlotCG_0204_riki.PlotCG_0204_riki" },
+    [10206] = { sExt3 = "/Game/Plot/CgPlot/Dlc36_Plots/PoltAsset/scene/PlotCG_0206_riki.PlotCG_0206_riki" },
+    [10874] = { sExt3 = "/Game/Plot/CgPlot/Dlc33_plots/PoltAsset/Scene/PlotCG_0162.PlotCG_0162" },
+    [10884] = { sExt3 = "/Game/Plot/CgPlot/Dlc33_plots/PoltAsset/Scene/PlotCG_0172.PlotCG_0172" },
+    [10888] = { sExt3 = "/Game/Plot/CgPlot/Dlc34_plots/PoltAsset/Scene/PlotCG_0176.PlotCG_0176" },
+    [11111] = { sExt3 = "/Game/Plot/CgPlot/Dlc11_Plots/PoltAsset/Scene/PlotCG_420_02.PlotCG_420_02" },
+    [12102] = { nExt2 = 3501129, sExt3 = "/Game/Plot/CgPlot/Dlc12_Plots/PoltAsset/Scene/PlotCG_083.PlotCG_083" },
+    [26101] = { sExt3 = "/Game/Plot/CgPlot/Dlc15_Plots/PoltAsset/Scene/PlotCG_429_riki.PlotCG_429_riki" },
+}
+
+ResourceAmend.tbDeBanScope = {
+    "/Pose/Girl/", "/Pose/Fashion/",
+    "/Icon/FashionHead/", "/Icon/FashionIcon/",
+    "/Picture/Gacha/",
+}
+ResourceAmend.bDeBanAll = false
+ResourceAmend.tbDeBanCache = {}
+ResourceAmend.tbOriginalPath = {}
+ResourceAmend.bExtraInjected = false
+ResourceAmend.bRikiFixed = false
+ResourceAmend.bRikiHooked = false
+
+function ResourceAmend.Strip18BanSegment(sPart)
+    sPart = string.gsub(sPart, "Iterative/", "")
+    sPart = string.gsub(sPart, "([0-9a-zA-Z])_[aA](_png)$", "%1%2")
+    sPart = string.gsub(sPart, "([0-9a-zA-Z])_[aA](_180)$", "%1%2")
+    sPart = string.gsub(sPart, "([0-9a-zA-Z])_[aA](_200)$", "%1%2")
+    sPart = string.gsub(sPart, "([0-9a-zA-Z])_[aA]$", "%1")
+    return sPart
+end
+
+function ResourceAmend.Strip18BanPath(sPath)
+    local tbPart = {}
+    for sPart in string.gmatch(sPath, "[^%.]+") do
+        tbPart[#tbPart + 1] = ResourceAmend.Strip18BanSegment(sPart)
+    end
+    if #tbPart == 0 then return sPath end
+    return table.concat(tbPart, ".")
+end
+
+function ResourceAmend.AssetExists(sPath)
+    local sPkg = string.match(sPath, "^(.-)%.[^%.]*$") or sPath
+    sPkg = string.gsub(sPkg, "^/Game/", "")
+    local bOk, bRet = pcall(function()
+        return UE4.UUMGLibrary.IsFileExist(sPkg .. ".uasset")
+    end)
+    if not bOk then
+        if not ResourceAmend.bAssetCheckWarned then
+            ResourceAmend.bAssetCheckWarned = true
+            print('ResourceAmend.AssetExists : IsFileExist unavailable ->', sPkg)
+        end
+        return false
+    end
+    return bRet == true
+end
+
+function ResourceAmend.TryUnbanPath(sPath)
+    if not sPath or not string.find(sPath, "Iterative/", 1, true) then return nil end
+    local bInScope = ResourceAmend.bDeBanAll
+    if not bInScope then
+        for _, sScope in ipairs(ResourceAmend.tbDeBanScope) do
+            if string.find(sPath, sScope, 1, true) then
+                bInScope = true
+                break
+            end
+        end
+    end
+    if not bInScope then return nil end
+    local vCache = ResourceAmend.tbDeBanCache[sPath]
+    if vCache ~= nil then
+        if vCache == false then return nil end
+        return vCache
+    end
+    local sNew = ResourceAmend.Strip18BanPath(sPath)
+    if sNew == sPath or not ResourceAmend.AssetExists(sNew) then
+        ResourceAmend.tbDeBanCache[sPath] = false
+        return nil
+    end
+    ResourceAmend.tbDeBanCache[sPath] = sNew
+    return sNew
+end
+
+function ResourceAmend.UnbanResourceId(nId)
+    if not Resource.tbResource then return false end
+    local sPath = Resource.tbResource[nId]
+    if not sPath then return false end
+    local sNew = ResourceAmend.TryUnbanPath(sPath)
+    if not sNew then return false end
+    ResourceAmend.tbOriginalPath[nId] = sPath
+    Resource.tbResource[nId] = sNew
+    return true
+end
+
+function ResourceAmend.InjectExtraResource()
+    if ResourceAmend.bExtraInjected then return end
+    if not Resource.tbResource or not next(Resource.tbResource) then return end
+    ResourceAmend.bExtraInjected = true
+    local nAdd = 0
+    for nId, sPath in pairs(ResourceAmend.tbExtraResource or {}) do
+        if not Resource.tbResource[nId] then
+            Resource.tbResource[nId] = Resource.FixPath("/Game/UI/", sPath)
+            nAdd = nAdd + 1
+        end
+    end
+    print('ResourceAmend.InjectExtraResource ->', nAdd)
+end
+
+function ResourceAmend.IsBetterCg(sPath, nId, sBestPath, nBestId)
+    if not sBestPath then return true end
+    local bIterA = string.find(sPath, "Iterative/", 1, true) and 1 or 0
+    local bIterB = string.find(sBestPath, "Iterative/", 1, true) and 1 or 0
+    if bIterA ~= bIterB then return bIterA < bIterB end
+    local bSufA = string.match(sPath, "RikiCG/pic_riki01_PlotCG_%d+_[0-9]+%.") and 1 or 0
+    local bSufB = string.match(sBestPath, "RikiCG/pic_riki01_PlotCG_%d+_[0-9]+%.") and 1 or 0
+    if bSufA ~= bSufB then return bSufA < bSufB end
+    return nId < nBestId
+end
+
+function ResourceAmend.BuildRikiIndex()
+    if ResourceAmend.tbRikiCG then return end
+    ResourceAmend.tbRikiCG = {}
+    ResourceAmend.tbCGOrig = {}
+    for nId, sPath in pairs(Resource.tbResource or {}) do
+        local sTok = string.match(tostring(sPath), "RikiCG/pic_riki01_PlotCG_(%d+)")
+        if sTok then
+            local nTok = tonumber(sTok)
+            if nTok and (ResourceAmend.tbRikiCG[nTok] == nil
+                or ResourceAmend.IsBetterCg(sPath, nId,
+                    Resource.tbResource[ResourceAmend.tbRikiCG[nTok]],
+                    ResourceAmend.tbRikiCG[nTok])) then
+                ResourceAmend.tbRikiCG[nTok] = nId
+            end
+        end
+    end
+    for sOriginal, tbCfg in pairs(ResourceAmend.tbCGSpine or {}) do
+        local sTok = string.match(tostring(tbCfg.s18ban_path or ""), "PlotCG_(%d+)")
+        if sTok then
+            local nTok = tonumber(sTok)
+            if nTok then
+                local sClean = ResourceAmend.Strip18BanPath(sOriginal)
+                local sCand = (sClean ~= sOriginal and ResourceAmend.AssetExists(sClean)) and sClean or sOriginal
+                local sBest = ResourceAmend.tbCGOrig[nTok]
+                if sBest == nil then
+                    ResourceAmend.tbCGOrig[nTok] = sCand
+                else
+                    local bSufA = string.match(sCand, "PlotCG_%d+_[0-9]+%.") and 1 or 0
+                    local bSufB = string.match(sBest, "PlotCG_%d+_[0-9]+%.") and 1 or 0
+                    if bSufA < bSufB or (bSufA == bSufB and sCand < sBest) then
+                        ResourceAmend.tbCGOrig[nTok] = sCand
+                    end
+                end
+            end
+        end
+    end
+    local nCG, nOrig = 0, 0
+    for _ in pairs(ResourceAmend.tbRikiCG) do nCG = nCG + 1 end
+    for _ in pairs(ResourceAmend.tbCGOrig) do nOrig = nOrig + 1 end
+    print('ResourceAmend.BuildRikiIndex ->', nCG, '/', nOrig)
+end
+
+function ResourceAmend.FixRikiConfig()
+    if ResourceAmend.bRikiFixed then return end
+    if not RikiLogic or not RikiLogic.tbCfg then return end
+    if not Resource.tbResource or not next(Resource.tbResource) then return end
+    ResourceAmend.bRikiFixed = true
+    ResourceAmend.BuildRikiIndex()
+    local nFix, nRow = 0, 0
+    for nId, tbInfo in pairs(RikiLogic.tbCfg) do
+        if type(tbInfo) == "table" then
+            nRow = nRow + 1
+            local sE2, sE3 = tbInfo.Extension2, tbInfo.Extension3
+            local bFixed = false
+            if sE2 and string.match(sE2, "^%d+$") then
+                local nE2 = tonumber(sE2)
+                local sPath = ResourceAmend.tbOriginalPath[nE2]
+                    or (Resource.tbResource and Resource.tbResource[nE2])
+                if sPath and string.find(sPath, "Iterative/", 1, true) then
+                    local sTok = string.match(sPath, "PlotCG_(%d+)")
+                        or string.match(sPath, "Plot_CG_(%d+)")
+                    if sTok then
+                        local nTok = tonumber(sTok)
+                        if ResourceAmend.tbRikiCG[nTok] then
+                            tbInfo.Extension2 = ResourceAmend.tbRikiCG[nTok]
+                            bFixed = true
+                        end
+                        if (not sE3 or sE3 == "") and ResourceAmend.tbCGOrig[nTok] then
+                            tbInfo.Extension3 = ResourceAmend.tbCGOrig[nTok]
+                            bFixed = true
+                        end
+                    end
+                end
+            end
+            local tbExc = ResourceAmend.tbRikiExcept[nId]
+            if tbExc then
+                if tbExc.nExt2 then
+                    tbInfo.Extension2, bFixed = tbExc.nExt2, true
+                end
+                if tbExc.sExt3 then
+                    tbInfo.Extension3, bFixed = tbExc.sExt3, true
+                end
+            end
+            if bFixed then nFix = nFix + 1 end
+        end
+    end
+    print('ResourceAmend.FixRikiConfig ->', nFix, '/', nRow)
+end
+
+function ResourceAmend.EnsureRikiFixed()
+    if ResourceAmend.bRikiFixed then return end
+    ResourceAmend.InjectExtraResource()
+    if RikiLogic and RikiLogic.tbCfg and next(RikiLogic.tbCfg) then
+        ResourceAmend.FixRikiConfig()
+        return
+    end
+    if ResourceAmend.bRikiHooked then return end
+    if not RikiLogic or not RikiLogic.LoadRikiCfg then return end
+    ResourceAmend.bRikiHooked = true
+    local pOldLoadRikiCfg = RikiLogic.LoadRikiCfg
+    RikiLogic.LoadRikiCfg = function(self, ...)
+        pOldLoadRikiCfg(self, ...)
+        ResourceAmend.bRikiFixed = false
+        ResourceAmend.FixRikiConfig()
+    end
+    print('ResourceAmend : RikiLogic.LoadRikiCfg hooked')
+end
+
+
 ResourceAmend.LoadAmend2DCfg()
 ResourceAmend.LoadAmendSpineCfg()
 ResourceAmend.LoadAmendSequenceCfg()
 ResourceAmend.LoadAmend3DCfg()
 ResourceAmend.LoadAmendAudio()
 ResourceAmend.LoadAmendCGSpine()
+
+ResourceAmend.InjectExtraResource()
+ResourceAmend.EnsureRikiFixed()
 
 ResourceAmend.ReadLocalFlag()
 
