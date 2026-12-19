@@ -41,7 +41,8 @@ Known issues that are **not** caused by the mod in 3.6.0.227: the official packa
 Please refer to the mod file name:
 
 - **Universal** — Compatible with all platforms
-- **WindowsNoEditor** — Intended for use on Windows only
+- **WindowsNoEditor** — Windows textures (DXT1/DXT5/BC7), intended for use on Windows only
+- **MobileASTC** — iOS and Android (`Android_ASTC`): the same assets with all DXT/BC textures converted to ASTC 4x4
 
 ### Patch Types
 
@@ -111,6 +112,36 @@ py -3.12 -m venv .venv
 ```
 
 The script reads the installed official packages only, writes the seven `Patch_Xpand_AntiAmend_*_101_P.pak` files to `.dist-36227/~ix`, and can be run against either the launcher or the Steam installation. It keeps the official December content (`House.lua`, dorm UI, gacha, two videos and the new `amend_*` tables), rolls back the roughly 9,800 in-place replaced assets, and re-links the new December sprite frames to private texture copies under `AAExtras` (104 atlas files in total).
+
+### Mobile — iOS and Android (ASTC 4x4)
+
+iOS cannot read the DXT1/DXT5/BC7 textures used by the Windows 2D and Model modules. The Android client is cooked as `Android_ASTC` (`PF_ASTC_*`) and uses the same ASTC 4x4 format family. Following the approach from [auiphc's PR #8](https://github.com/ahalpha/Snowbreak-AnitAmend/pull/8) (UE4-DDS-Tools + astc-encoder + ASTC DDS injection), the release also provides mobile 2D and Model packages:
+
+- `Patch_Xpand_AntiAmend_2D-MobileASTC-part1_101_P.pak`
+- `Patch_Xpand_AntiAmend_2D-MobileASTC-part2_101_P.pak`
+- `Patch_Xpand_AntiAmend_Model-MobileASTC_101_P.pak`
+
+The 2D module is split into two parts because GitHub release assets are capped at 2 GiB (each part is ~1.6 GiB); **both parts are required**. Together they contain the same 8,740 / 1,748 entries as the Windows packages, with all 2,421 DXT/BC texture uassets converted to `PF_ASTC_4x4` and full mip chains. The five `-Universal` packages (Basic, House, Login, Plot, Scene) are platform-independent and are shared by Windows, iOS and Android.
+
+**Install (iOS / Android, 3.6.0.227):**
+
+1. Keep the five Universal packages: `Basic-Universal`, `House-Universal`, `Login-Universal`, `Plot-Universal`, `Scene-Universal`.
+2. Use the three `-MobileASTC` packages (2D part1 + part2 + Model) **instead of** the two `-WindowsNoEditor` packages; do not install both 2D/Model variants together.
+3. Put the seven packages in the mobile client's mods Paks folder: on Android, `Game/Content/Paks/mods/` (inside the OBB/app files for the install method you use); on iOS, the Paks `mods` folder used by your existing mobile mod setup. Do not use the Windows `~ix` path for mobile.
+4. Keep the old `Riki-Universal` package removed.
+
+The Android release packages are named `*-Android_ASTC.pak` and contain `PF_ASTC_*` textures; modern Android GPUs support ASTC 4x4. This build validates the package texture formats (no DXT/BC remains, 2,421 ASTC texture uassets), but was not tested on a physical Android device. The iOS pipeline follows auiphc's tested PR #8 approach.
+
+### Rebuilding the mobile (ASTC) packages
+
+After building the Windows packages into `.dist-36227/~ix`:
+
+```powershell
+.\.venv\Scripts\python.exe tools\mobile\ensure_deps.py
+.\.venv\Scripts\python.exe tools\mobile\build_mobile_36227.py --windows-dist .dist-36227/~ix --jobs 12
+```
+
+`ensure_deps.py` downloads UE4-DDS-Tools v0.6.1 and astc-encoder 5.4.0 into `.mobile-deps/` and verifies their SHA-256. `build_mobile_36227.py` unpacks 2D and Model, finds every uasset containing `PF_DXT*` or `PF_BC*`, converts it to ASTC 4x4 with full mip chains, re-injects it, keeps non-texture assets unchanged, and writes the MobileASTC packages (2D is split automatically at 1900 MiB) plus the five shared Universal packages, `mobile_build_report.json` and `SHA256SUMS-mobile.txt` to `.dist-36227-mobile/~ix`. The script fails verification if any DXT/BC texture remains. Options: `--jobs`, `--threads`, `--block-size`, `--quality`, `--max-part-mib`, `--deps`, `--work`.
 
 ## Build
 

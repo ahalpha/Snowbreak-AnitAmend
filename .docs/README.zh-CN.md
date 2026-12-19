@@ -41,7 +41,8 @@
 依据文件命名：
 
 - Universal - 全版本通用
-- WindowsNoEditor - 仅期望在 Windows 环境中使用
+- WindowsNoEditor - Windows 贴图（DXT1/DXT5/BC7），仅适用于 Windows
+- MobileASTC - iOS 与 Android（`Android_ASTC`）：全部 DXT/BC 贴图转换为 ASTC 4x4 的同一套资产
 
 ### 修补类型
 
@@ -111,6 +112,36 @@ py -3.12 -m venv .venv
 ```
 
 脚本只读取本地官方包，将七个 `Patch_Xpand_AntiAmend_*_101_P.pak` 输出到 `.dist-36227/~ix`，可用于启动器版或 Steam 版。它会保留 12 月官方内容（`House.lua`、宿舍 UI、`gacha.txt`、两个视频和新的 `amend_*` 表），回滚约 9,800 个原地替换资产，并将 12 月新增立绘帧重定向到 `AAExtras` 下的独立纹理副本（共 104 个图集相关文件）。
+
+### 移动端 — iOS 与 Android（ASTC 4x4）
+
+iOS 无法读取 Windows 2D/Model 模块的 DXT1/DXT5/BC7 贴图；Android 客户端以 `Android_ASTC` 打包（`PF_ASTC_*`），使用同一类 ASTC 4x4 格式。参考 [auiphc 的 PR #8](https://github.com/ahalpha/Snowbreak-AnitAmend/pull/8) 的思路（UE4-DDS-Tools + astc-encoder + ASTC DDS 注入），发布包同时提供移动端 2D 和 Model 包：
+
+- `Patch_Xpand_AntiAmend_2D-MobileASTC-part1_101_P.pak`
+- `Patch_Xpand_AntiAmend_2D-MobileASTC-part2_101_P.pak`
+- `Patch_Xpand_AntiAmend_Model-MobileASTC_101_P.pak`
+
+由于 GitHub Release 单个文件上限为 2 GiB，2D 被拆成两个约 1.6 GiB 的分卷，**两个分卷都必须安装**。三者合起来与 Windows 包含有相同的 8,740 / 1,748 个条目，其中全部 2,421 个 DXT/BC 贴图 uasset 已转换为 `PF_ASTC_4x4` 并生成完整 mip 链。五个 `-Universal` 包（Basic、House、Login、Plot、Scene）与平台无关，Windows、iOS、Android 共用。
+
+**安装（iOS / Android，3.6.0.227）：**
+
+1. 保留五个 Universal 包：`Basic-Universal`、`House-Universal`、`Login-Universal`、`Plot-Universal`、`Scene-Universal`。
+2. 用三个 `-MobileASTC` 包（2D 的 part1 + part2 + Model）**替换**两个 `-WindowsNoEditor` 包；不要同时安装两种 2D/Model 包。
+3. 将七个包放入移动端的 mods Paks 目录：Android 为 `Game/Content/Paks/mods/`（按你的安装方式位于 OBB 或应用文件内）；iOS 为你现有移动端模组使用的 Paks `mods` 目录。移动端不要使用 Windows 的 `~ix` 路径。
+4. 不要安装旧版 `Riki-Universal`。
+
+Android 官方包名为 `*-Android_ASTC.pak`，贴图为 `PF_ASTC_*`；现代 Android GPU 普遍支持 ASTC 4x4。本次构建校验了贴图格式（没有残留 DXT/BC，共 2,421 个 ASTC 贴图 uasset），但未在实体 Android 设备上实测；iOS 流程沿用 auiphc PR #8 已验证的方案。
+
+### 重新构建移动端（ASTC）包
+
+在 Windows 包构建到 `.dist-36227/~ix` 之后：
+
+```powershell
+.\.venv\Scripts\python.exe tools\mobile\ensure_deps.py
+.\.venv\Scripts\python.exe tools\mobile\build_mobile_36227.py --windows-dist .dist-36227/~ix --jobs 12
+```
+
+`ensure_deps.py` 会将 UE4-DDS-Tools v0.6.1 与 astc-encoder 5.4.0 下载到 `.mobile-deps/` 并校验 SHA-256。`build_mobile_36227.py` 解包 2D 和 Model，找出所有包含 `PF_DXT*` / `PF_BC*` 的 uasset，转换为带完整 mip 链的 ASTC 4x4 后重新注入，非贴图资产原样保留，最后输出 MobileASTC 包（2D 超过 1900 MiB 会自动拆分）与五个共用 Universal 包，以及 `mobile_build_report.json`、`SHA256SUMS-mobile.txt` 到 `.dist-36227-mobile/~ix`。若仍残留任何 DXT/BC 贴图，校验会失败。可用选项：`--jobs`、`--threads`、`--block-size`、`--quality`、`--max-part-mib`、`--deps`、`--work`。
 
 ## 自行构建
 
