@@ -1,2 +1,5 @@
 .dist/
 build.ps1
+.dist-36227/
+.dist-36227-mobile/
+.mobile-deps/
